@@ -2,7 +2,5 @@
   "name": "Delete My Messages",
   "description": "Adds /deletemine to delete all your messages in the current channel.",
   "authors": [{ "name": "me" }],
-  "main": "index.js",
-  "hash": "ff68c11faac35e7fee10cfc52c5f05d396d996e13f296fee690917bcf255cedc",
-  "vendetta": { "icon": "ic_message_delete" }
+  "main": "index.js"
 }
