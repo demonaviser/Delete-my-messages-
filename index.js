@@ -1,110 +1,120 @@
 (function () {
-  const { findByProps, findByStoreName } = vendetta.metro;
-  const showToast = (t) => {
-    try { vendetta.ui.toasts.showToast(String(t)); } catch (e) { console.log("[deletemine] " + t); }
-  };
-
-  const DELAY = 1500; /* ms between deletes, keep it high */
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-  let unregister;
-  let running = false;
-  let stop = false;
-
-  async function call(fn) {
-    for (;;) {
-      try {
-        const r = await fn();
-        if (r && r.status === 202) { await sleep(3000); continue; }
-        return r;
-      } catch (e) {
-        const wait = e && e.body && e.body.retry_after != null
-          ? e.body.retry_after
-          : (e && e.status === 429 ? 2 : null);
-        if (wait != null) { await sleep(wait * 1000 + 300); continue; }
-        throw e;
-      }
-    }
+  var DELAY = 1500;
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function toast(t) {
+    try { vendetta.ui.toasts.showToast(String(t)); }
+    catch (e) { try { console.log("[deletemine] " + t); } catch (_) {} }
   }
 
-  async function run(channelId, guildId) {
-    const RestAPI = findByProps("getAPIBaseURL", "get", "post");
-    const UserStore = findByStoreName("UserStore");
-    const me = UserStore.getCurrentUser().id;
-    const base = guildId ? "/guilds/" + guildId : "/channels/" + channelId;
-    let offset = 0, deleted = 0;
+  var unregister = null;
+  var running = false;
+  var stop = false;
 
-    while (!stop) {
-      const query = { author_id: me, offset: offset, include_nsfw: true };
-      if (guildId) query.channel_id = channelId;
-      const r = await call(() => RestAPI.get({ url: base + "/messages/search", query }));
-      const groups = (r.body && r.body.messages) || [];
-      if (!groups.length) break;
+  function call(fn) {
+    return fn().then(function (r) {
+      if (r && r.status === 202) return sleep(3000).then(function () { return call(fn); });
+      return r;
+    }, function (e) {
+      var wait = (e && e.body && e.body.retry_after != null) ? e.body.retry_after
+        : (e && e.status === 429 ? 2 : null);
+      if (wait != null) return sleep(wait * 1000 + 300).then(function () { return call(fn); });
+      throw e;
+    });
+  }
 
-      const msgs = groups.flat().filter(
-        (m) => m.hit && m.author.id === me && m.channel_id === channelId
-      );
-      let skipped = 0;
-      for (const m of msgs) {
-        if (stop) break;
-        if (m.type !== 0 && m.type !== 19) { skipped++; continue; }
-        try {
-          await call(() => RestAPI.del({ url: "/channels/" + channelId + "/messages/" + m.id }));
-          deleted++;
-          if (deleted % 10 === 0) showToast("Deleted " + deleted + "...");
-        } catch (e) { skipped++; }
-        await sleep(DELAY);
-      }
-      offset += skipped;
-      if (!msgs.length) offset += 25;
+  function run(channelId, guildId) {
+    var metro = vendetta.metro;
+    var RestAPI = metro.findByProps("getAPIBaseURL", "get", "post");
+    var me = metro.findByStoreName("UserStore").getCurrentUser().id;
+    var base = guildId ? "/guilds/" + guildId : "/channels/" + channelId;
+    var offset = 0;
+    var deleted = 0;
+
+    function deleteList(msgs, i, skipped) {
+      if (stop || i >= msgs.length) return Promise.resolve(skipped);
+      var msg = msgs[i];
+      if (msg.type !== 0 && msg.type !== 19) return deleteList(msgs, i + 1, skipped + 1);
+      return call(function () {
+        return RestAPI.del({ url: "/channels/" + channelId + "/messages/" + msg.id });
+      }).then(function () {
+        deleted++;
+        if (deleted % 10 === 0) toast("Deleted " + deleted + "...");
+        return 0;
+      }, function () { return 1; }).then(function (failed) {
+        return sleep(DELAY).then(function () { return deleteList(msgs, i + 1, skipped + failed); });
+      });
     }
-    showToast("Done. Deleted " + deleted + " messages.");
+
+    function loop() {
+      if (stop) return Promise.resolve();
+      var query = { author_id: me, offset: offset, include_nsfw: true };
+      if (guildId) query.channel_id = channelId;
+      return call(function () {
+        return RestAPI.get({ url: base + "/messages/search", query: query });
+      }).then(function (r) {
+        var groups = (r && r.body && r.body.messages) || [];
+        if (!groups.length) return;
+        var msgs = [];
+        groups.forEach(function (g) {
+          (Array.isArray(g) ? g : [g]).forEach(function (x) {
+            if (x.hit && x.author && x.author.id === me && x.channel_id === channelId) msgs.push(x);
+          });
+        });
+        return deleteList(msgs, 0, 0).then(function (skipped) {
+          offset += skipped;
+          if (!msgs.length) offset += 25;
+          return loop();
+        });
+      });
+    }
+
+    return loop().then(function () { toast("Done. Deleted " + deleted + " messages."); });
   }
 
   return {
-    onLoad() {
+    onLoad: function () {
       try {
-      const registerCommand = vendetta.commands && vendetta.commands.registerCommand;
-      if (!registerCommand) { showToast("deletemine: commands API missing"); return; }
-      unregister = registerCommand({
-        name: "deletemine",
-        displayName: "deletemine",
-        description: "Delete all your messages in this channel",
-        displayDescription: "Delete all your messages in this channel",
-        applicationId: "-1",
-        inputType: 1,
-        type: 1,
-        options: [{
-          name: "confirm",
-          displayName: "confirm",
-          description: "Set to true to confirm (cannot be undone)",
-          displayDescription: "Set to true to confirm (cannot be undone)",
-          required: true,
-          type: 5,
-        }],
-        execute: async (args, ctx) => {
-          const ok = args.find((a) => a.name === "confirm");
-          if (!ok || !ok.value) return showToast("Set confirm to true");
-          if (running) return showToast("Already running");
-          running = true; stop = false;
-          showToast("Started...");
-          try {
-            await run(ctx.channel.id, ctx.guild && ctx.guild.id);
-          } catch (e) {
-            showToast("Error: " + (e && e.message ? e.message : "failed"));
+        var reg = vendetta.commands && vendetta.commands.registerCommand;
+        if (!reg) { toast("deletemine: commands API missing"); return; }
+        unregister = reg({
+          name: "deletemine",
+          displayName: "deletemine",
+          description: "Delete all your messages in this channel",
+          displayDescription: "Delete all your messages in this channel",
+          applicationId: "-1",
+          inputType: 1,
+          type: 1,
+          options: [{
+            name: "confirm",
+            displayName: "confirm",
+            description: "Set to true to confirm (cannot be undone)",
+            displayDescription: "Set to true to confirm (cannot be undone)",
+            required: true,
+            type: 5
+          }],
+          execute: function (args, ctx) {
+            var ok = args.find(function (a) { return a.name === "confirm"; });
+            if (!ok || !ok.value) { toast("Set confirm to true"); return; }
+            if (running) { toast("Already running"); return; }
+            running = true;
+            stop = false;
+            toast("Started...");
+            var p;
+            try { p = run(ctx.channel.id, ctx.guild && ctx.guild.id); }
+            catch (e) { p = Promise.reject(e); }
+            p.then(null, function (e) {
+              toast("Error: " + (e && e.message ? e.message : JSON.stringify(e)));
+            }).then(function () { running = false; });
           }
-          running = false;
-        },
-      });
-      showToast("deletemine loaded, type /deletemine");
+        });
+        toast("deletemine loaded, type /deletemine");
       } catch (e) {
-        showToast("deletemine load error: " + (e && e.message ? e.message : e));
-        console.log("[deletemine]", e);
+        toast("deletemine load error: " + (e && e.message ? e.message : e));
       }
     },
-    onUnload() {
+    onUnload: function () {
       stop = true;
       if (unregister) unregister();
-    },
+    }
   };
 })()
