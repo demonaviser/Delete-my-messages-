@@ -3,5 +3,5 @@
   "description": "Adds /deletemine to delete all your messages in the current channel.",
   "authors": [{ "name": "me" }],
   "main": "index.js",
-  "hash": "8eb8ef8d93ca2a6dff64403ae6be9508838599f96acef439997374625c0796ca"
+  "hash": "9d95fdff3a07f6780c82a71a823705604bcd15d19a7cda9bd60213fb9a135320"
 }
