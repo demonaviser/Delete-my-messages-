@@ -2,5 +2,6 @@
   "name": "Delete My Messages",
   "description": "Adds /deletemine to delete all your messages in the current channel.",
   "authors": [{ "name": "me" }],
-  "main": "index.js"
+  "main": "index.js",
+  "hash": "8eb8ef8d93ca2a6dff64403ae6be9508838599f96acef439997374625c0796ca"
 }
