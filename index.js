@@ -1,7 +1,8 @@
 (function () {
   const { findByProps, findByStoreName } = vendetta.metro;
-  const { registerCommand } = vendetta.commands;
-  const { showToast } = vendetta.ui.toasts;
+  const showToast = (t) => {
+    try { vendetta.ui.toasts.showToast(String(t)); } catch (e) { console.log("[deletemine] " + t); }
+  };
 
   const DELAY = 1500; /* ms between deletes, keep it high */
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,6 +63,9 @@
 
   return {
     onLoad() {
+      try {
+      const registerCommand = vendetta.commands && vendetta.commands.registerCommand;
+      if (!registerCommand) { showToast("deletemine: commands API missing"); return; }
       unregister = registerCommand({
         name: "deletemine",
         displayName: "deletemine",
@@ -92,6 +96,11 @@
           running = false;
         },
       });
+      showToast("deletemine loaded, type /deletemine");
+      } catch (e) {
+        showToast("deletemine load error: " + (e && e.message ? e.message : e));
+        console.log("[deletemine]", e);
+      }
     },
     onUnload() {
       stop = true;
